@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="uz"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Telefon Do'kon — bosh admin</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<style>
+body{font-family:system-ui,Segoe UI,Arial;margin:0;background:#f3f5f9;color:#1d2433}
+header{background:#1e3a5f;color:#fff;padding:12px 18px;display:flex;gap:12px;align-items:center}
+main{max-width:1100px;margin:18px auto;padding:0 12px}
+.box{background:#fff;border-radius:12px;padding:16px;margin-bottom:14px;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+input,button{font:inherit;padding:8px 10px;border:1px solid #c9d2df;border-radius:8px}
+button{background:#fff;cursor:pointer} button.p{background:#1f6fd1;color:#fff;border-color:#1f6fd1}
+table{width:100%;border-collapse:collapse;font-size:14px} td,th{padding:8px;border-bottom:1px solid #eef1f5;text-align:left}
+.g{color:#1f9d5c;font-weight:600}.r{color:#e5484d;font-weight:600}.muted{color:#6b778c;font-size:13px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+</style></head><body>
+<header><b>Telefon Do'kon — bosh admin (202 Soft)</b><span id="who" style="margin-left:auto"></span></header>
+<main>
+<div class="box" id="loginBox">
+  <h3>Kirish (agent dasturidagi bosh admin login)</h3>
+  <div class="row"><input id="l" placeholder="login"><input id="p" type="password" placeholder="parol"><button class="p" onclick="login()">Kirish</button><span id="lm" class="muted"></span></div>
+</div>
+<div id="app" style="display:none">
+  <div class="box"><h3>Yangi do'kon qo'shish</h3>
+    <div class="row">
+      <input id="n" placeholder="Do'kon nomi"><input id="ph" placeholder="Telefon"><input id="d" type="number" value="14" style="width:80px" title="Necha kun bepul">
+      <input id="ol" placeholder="Egasining logini"><input id="op" placeholder="Egasining paroli (6+)"><input id="on" placeholder="Egasining ismi">
+      <button class="p" onclick="create()">Qo'shish</button></div>
+    <div class="muted">Kun soni — bepul sinov yoki to'langan muddat. Login faqat lotin harf va raqam.</div>
+  </div>
+  <div class="box"><h3>Do'konlar</h3><div id="list">Yuklanmoqda...</div></div>
+</div>
+</main>
+<script>
+const SB = supabase.createClient('https://vohvuwwdkouubxivhwwc.supabase.co', 'sb_publishable_4Q7nkCogTBV4s8VgUo916w_B-4jFyAs', {auth:{storageKey:'td_admin_auth'}});
+const $ = id => document.getElementById(id), esc = s => String(s??'').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+async function login(){
+  const l = $('l').value.trim().toLowerCase(), e = l.includes('@') ? l : l + '@agent.local';
+  const {error} = await SB.auth.signInWithPassword({email: e, password: $('p').value});
+  if (error) return $('lm').textContent = 'Login yoki parol noto\'g\'ri';
+  start();
+}
+async function start(){
+  const {data, error} = await SB.rpc('td_super_shops');
+  if (error){ $('lm').textContent = error.message; return; }
+  $('loginBox').style.display = 'none'; $('app').style.display = ''; $('who').innerHTML = '<button onclick="SB.auth.signOut().then(()=>location.reload())">Chiqish</button>';
+  const t = new Date().toISOString().slice(0,10);
+  $('list').innerHTML = `<table><tr><th>Do'kon</th><th>Egasi</th><th>Xodim</th><th>Telefonlar</th><th>Oxirgi sinxron</th><th>Muddat</th><th>Uzaytirish</th></tr>` + data.map(s => `<tr>
+    <td><b>${esc(s.name)}</b><div class="muted">${esc(s.phone||'')}</div></td><td>${esc(s.owner_login||'')}</td><td>${s.users}</td><td>${s.phones}</td>
+    <td class="muted">${s.last_sync ? new Date(s.last_sync).toLocaleString() : '—'}</td>
+    <td class="${s.plan_until >= t ? 'g' : 'r'}">${s.plan_until}</td>
+    <td class="row"><button onclick="ext('${s.id}','${s.plan_until}',30)">+1 oy</button><button onclick="ext('${s.id}','${s.plan_until}',365)">+1 yil</button><button onclick="setDate('${s.id}')">Sana</button></td></tr>`).join('') + '</table>';
+}
+async function ext(id, cur, days){
+  const t = new Date(), base = new Date(cur) > t ? new Date(cur) : t; base.setDate(base.getDate() + days);
+  const {error} = await SB.rpc('td_super_set_shop', {p_shop: id, p_until: base.toISOString().slice(0,10)});
+  if (error) alert(error.message); start();
+}
+async function setDate(id){
+  const v = prompt('Yangi tugash sanasi (YYYY-MM-DD):'); if (!v) return;
+  const {error} = await SB.rpc('td_super_set_shop', {p_shop: id, p_until: v}); if (error) alert(error.message); start();
+}
+async function create(){
+  const {error} = await SB.rpc('td_super_create_shop', {p_name: $('n').value, p_days: +$('d').value || 14, p_login: $('ol').value, p_pass: $('op').value, p_owner: $('on').value, p_phone: $('ph').value});
+  if (error) return alert(error.message);
+  ['n','ph','ol','op','on'].forEach(i => $(i).value = ''); start();
+}
+SB.auth.getSession().then(({data}) => { if (data.session) start(); });
+</script></body></html>
