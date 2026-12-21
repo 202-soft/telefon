@@ -2268,6 +2268,7 @@ async function refreshMe(){
   const {data, error} = await SB.rpc('td_me');
   if (error) throw error;
   ME = data;
+  if (ME) checkLicense();
   return ME;
 }
 function showCloudLogin(msg){
@@ -2297,7 +2298,7 @@ async function startCloud(fresh){
   if (SYNC.shop && SYNC.shop !== ME.shop_id){ SYNC = {h:{}, last:'1970-01-01T00:00:00Z', shop: ME.shop_id}; S = fixup({}); saveLocalOnly(); }
   SYNC.shop = ME.shop_id; saveSync();
   localStorage.setItem('td_online_me', JSON.stringify(ME));
-  applyRole();
+  applyRole(); await checkLicense();
   $('lock').classList.add('hidden'); $('lk_body').innerHTML = '';
   if (fresh) { try { logAct('login', 'Dasturga kirildi: ' + ME.name, ''); save(); } catch(e){} }
   render();
@@ -2327,6 +2328,7 @@ checkLicense = async function(){
 };
 licBlockText = function(){ return L.mode === 'expired' ? `Obuna muddati ${fmtDate(L.exp)} da tugagan.` : ''; };
 renderLicense = function(){
+  if (ME && L.mode === 'check') checkLicense();
   let b = '';
   if (ME && !L.ok) b = `<div class="alert">🔒 <b>${licBlockText()}</b> Dastur faqat ko'rish rejimida. Obunani uzaytirish uchun 202 Soft bilan bog'laning: <b>+998 99 535 49 92</b></div>`;
   else if (ME && L.days <= 5) b = `<div class="alert y">⏰ Obuna tugashiga <b>${L.days === 0 ? 'bugun oxirgi kun' : L.days + ' kun'}</b> qoldi (${fmtDate(L.exp)}). To'lovni o'z vaqtida qiling: +998 99 535 49 92</div>`;
@@ -2345,7 +2347,7 @@ initAuth = async function(){
     // internet yo'q: oxirgi ma'lum ma'lumot bilan ishlashda davom etamiz
     try { ME = JSON.parse(localStorage.getItem('td_online_me') || 'null'); } catch(x){ ME = null; }
     if (!ME) return showCloudLogin('Internetga ulanib bo\'lmadi. Internetni tekshiring.');
-    applyRole(); $('lock').classList.add('hidden'); render(); setSyncState('off');
+    applyRole(); await checkLicense(); $('lock').classList.add('hidden'); render(); setSyncState('off');
     clearInterval(pullTimer); pullTimer = setInterval(async () => { try { if (navigator.onLine){ await refreshMe(); } } catch(x){} syncNow(); }, 20000);
   }
 };
