@@ -429,6 +429,7 @@ tr.click{cursor:pointer}tr.click:hover td{background:#f4f8ff}
     <div id="tgBkStatus" class="muted" style="margin-bottom:8px"></div>
     <div class="row">
       <button class="blue" onclick="exportData()">Zaxira faylni yuklab olish</button>
+      <button class="blue" onclick="exportExcel()">Excel'ga yuklab olish</button>
       <button onclick="sendBackupNow()">Zaxirani hozir Telegramga yuborish</button>
       <button onclick="document.getElementById('impFile').click()">Zaxiradan tiklash</button>
       <input type="file" id="impFile" accept=".json" class="hidden">
@@ -1873,6 +1874,51 @@ async function testTG(){
     }
   } catch(e){ $('tgStatus').textContent = 'Xato: ' + e.message; }
 }
+/* ---------- Excel'ga eksport (barcha ma'lumot, o'qish uchun) ---------- */
+function loadXLSX(){
+  if (window.XLSX) return Promise.resolve();
+  return new Promise((ok, no) => { const sc = document.createElement('script'); sc.src = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js';
+    sc.onload = ok; sc.onerror = () => no(new Error("Excel kutubxonasi yuklanmadi — birinchi marta internet kerak")); document.head.appendChild(sc); });
+}
+const XL_H = {id:'ID', code:'Kod', model:'Model', imei:'IMEI', imei2:'IMEI 2', date:'Sana', status:'Holati', color:'Rangi', mem:'Xotira', simType:'SIM',
+  costAmt:'Tannarx', costCur:'Tannarx valyutasi', costRate:'Kurs (olishda)', priceAmt:'Sotuv narxi', priceCur:'Narx valyutasi', seller:'Sotuvchi (kimdan)',
+  phoneId:'Telefon ID', cust:'Mijoz', cph:'Mijoz telefoni', total:'Jami', down:"Boshlang'ich to'lov", due:"To'lov kuni", start:'Boshlangan', closed:'Yopilgan',
+  amt:'Summa', cur:'Valyuta', rate:'Kurs', note:'Izoh', cat:'Turi', who:'Kim', type:'Turi', kind:'Turi', text:'Matn', det:'Tafsilot', ts:'Vaqt', name:'Nomi', qty:'Soni'};
+function xlFlat(o){
+  const r = {};
+  for (const [k, v] of Object.entries(o || {})){
+    const h = XL_H[k] || k;
+    if (v === null || v === undefined) r[h] = '';
+    else if (Array.isArray(v)) r[h] = v.length && typeof v[0] === 'object' ? v.length + ' ta' : v.join(', ');
+    else if (typeof v === 'object'){ for (const [k2, v2] of Object.entries(v)) r[h + ' / ' + (XL_H[k2] || k2)] = (v2 && typeof v2 === 'object') ? JSON.stringify(v2) : v2; }
+    else if (k === 'ts' && typeof v === 'number') r[h] = new Date(v).toLocaleString();
+    else if (typeof v === 'boolean') r[h] = v ? 'ha' : "yo'q";
+    else r[h] = v;
+  }
+  return r;
+}
+function xlSheet(wb, name, rows){
+  const ws = XLSX.utils.json_to_sheet(rows.length ? rows : [{'': "Ma'lumot yo'q"}]);
+  const keys = Object.keys(rows[0] || {'': 1});
+  ws['!cols'] = keys.map(k => ({wch: Math.min(40, Math.max(String(k).length, ...rows.slice(0, 200).map(r => String(r[k] ?? '').length)) + 2)}));
+  XLSX.utils.book_append_sheet(wb, ws, name.slice(0, 31));
+}
+async function exportExcel(){
+  try { toast("Excel tayyorlanmoqda..."); await loadXLSX(); } catch(e){ return toast(e.message); }
+  const wb = XLSX.utils.book_new(), ph = id => (S.phones.find(p => p.id === id) || {});
+  xlSheet(wb, 'Telefonlar', S.phones.map(xlFlat));
+  xlSheet(wb, 'Nasiyalar', S.debts.map(d => Object.assign({'Telefon': (ph(d.phoneId).model || '') + ' ' + (ph(d.phoneId).code || '')}, xlFlat(d))));
+  const pays = []; S.debts.forEach(d => (d.payments || []).forEach(p => pays.push(Object.assign({'Mijoz': d.cust || '', 'Telefon': ph(d.phoneId).model || '', 'Nasiya ID': d.id}, xlFlat(p)))));
+  xlSheet(wb, "Nasiya to'lovlari", pays);
+  xlSheet(wb, 'Xarajatlar', S.costs.map(xlFlat));
+  xlSheet(wb, 'Aksessuarlar', (S.acc || []).map(xlFlat));
+  xlSheet(wb, 'Pul olish', (S.draws || []).map(xlFlat));
+  xlSheet(wb, 'Revizyalar', (S.revs || []).map(xlFlat));
+  xlSheet(wb, 'Jurnal', (S.log || []).slice(-5000).map(xlFlat));
+  const nm = String(S.settings.shop || 'dokon').replace(/[^A-Za-z0-9\u0400-\u04FF ._-]+/g, '').trim() || 'dokon';
+  XLSX.writeFile(wb, `${nm} ${today()}.xlsx`);
+  try { logAct('set', "Excel'ga eksport qilindi", ''); } catch(e){}
+}
 function exportData(){
   S.settings.lastBackup = today(); save();
   const blob = new Blob([JSON.stringify(S, null, 1)], {type: 'application/json'});
@@ -2158,7 +2204,7 @@ const SB = window.supabase.createClient(SB_URL, SB_KEY, {auth: {persistSession: 
 const SYNC_KEY = 'td_online_sync';
 const COLS = {phones:'phone', debts:'debt', costs:'cost', acc:'acc', draws:'draw', revs:'rev', log:'log'};
 const LOCAL_SETTINGS = ['lastBackup'];
-let ME = null, SYNC = loadSync(), syncBusy = false, syncAgain = false, lastOk = 0, lastErr = '', pullTimer = null;
+let MASS_DEL = 0, MASS_KEYS = [], ME = null, SYNC = loadSync(), syncBusy = false, syncAgain = false, lastOk = 0, lastErr = '', pullTimer = null;
 
 function loadSync(){ try { return Object.assign({h:{}, last:'1970-01-01T00:00:00Z', shop:''}, JSON.parse(localStorage.getItem(SYNC_KEY) || '{}')); } catch(e){ return {h:{}, last:'1970-01-01T00:00:00Z', shop:''}; } }
 function saveSync(){ try { localStorage.setItem(SYNC_KEY, JSON.stringify(SYNC)); } catch(e){} }
@@ -2187,7 +2233,13 @@ function dirtyRows(){
 /* ---- yuborish ---- */
 async function pushNow(){
   if (!ME || !navigator.onLine) return;
-  const rows = dirtyRows(); if (!rows.length) return;
+  let rows = dirtyRows(); if (!rows.length) return;
+  // Himoya: birdaniga juda ko'p yozuv "o'chirilgan" bo'lsa (qurilmadagi ma'lumot yo'qolgan bo'lishi mumkin) — o'chirishlar yuborilmaydi
+  const dels = rows.filter(r => r.h === 'DEL').length, known = Object.values(SYNC.h).filter(h => h !== 'DEL').length;
+  MASS_DEL = (dels > 20 && dels > known * 0.3 && !SYNC.allowMassDel) ? dels : 0;
+  MASS_KEYS = MASS_DEL ? rows.filter(r => r.h === 'DEL').map(r => r.k) : [];
+  if (MASS_DEL) rows = rows.filter(r => r.h !== 'DEL');
+  if (!rows.length) return;
   if (!ME.can_write){ setSyncState('warn', 'Obuna tugagan: o\'zgarishlar bulutga yuborilmayapti'); return; }
   for (let i = 0; i < rows.length; i += 200){
     const part = rows.slice(i, i + 200);
@@ -2241,9 +2293,15 @@ async function syncNow(){
     const changed = await pullNow();
     if (changed){ S = fixup(S); ensureIds(); saveLocalOnly(); try { render(); } catch(e){} }
     await pushNow();
+    if (MASS_DEL){
+      // qurilmada yo'qolgan yozuvlarni bulutdan qayta yuklab olamiz
+      MASS_KEYS.forEach(k => delete SYNC.h[k]); SYNC.last = '1970-01-01T00:00:00Z'; saveSync();
+      if (await pullNow()){ S = fixup(S); ensureIds(); saveLocalOnly(); try { render(); } catch(e){} }
+    }
     lastOk = Date.now(); lastErr = '';
     const left = dirtyRows().length;
-    setSyncState(left ? 'pending' : 'ok');
+    if (MASS_DEL){ setSyncState('warn', MASS_DEL + " ta yozuv qurilmada yo'qolgan edi — bulutdan qayta tiklandi. Bulutdagi ma'lumotga zarar yetmadi."); toast("⚠ " + MASS_DEL + " ta yozuv qurilmada yo'qolgan edi — bulutdan qayta tiklandi"); MASS_DEL = 0; }
+    else setSyncState(left ? 'pending' : 'ok');
   } catch(e){
     lastErr = (e && (e.message || e.error_description)) || String(e);
     if (/JWT|token|auth/i.test(lastErr)) await refreshMe();
